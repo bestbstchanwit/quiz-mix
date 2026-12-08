@@ -144,7 +144,7 @@ function modal(title, subtitle, contents) {
 function showSetup() {
   modal('สร้างห้องเกม', 'เลือกหมวดและเวลาตอบ แล้วให้เพื่อนสแกน QR เพื่อเข้าห้อง', `
     <form id="setup-form">
-      <fieldset><legend>หมวดคำถาม <span class="muted">(เลือกอย่างน้อย 2 หมวด)</span></legend>
+      <fieldset><legend>หมวดคำถาม <span class="muted">(เลือกอย่างน้อย 1 หมวด)</span></legend>
         <div class="topic-options">
           ${config.categories.map(category => `<label class="topic-option"><input type="checkbox" name="category" value="${category.id}" checked>
           <span class="category-icon ${category.color}">${icon(category.icon)}</span><span>${category.name}</span>${icon('check')}</label>`).join('')}
