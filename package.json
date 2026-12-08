@@ -1,0 +1,16 @@
+{
+  "name": "quiz-mix",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "@fontsource-variable/noto-sans-thai": "^5.2.0",
+    "@fontsource-variable/outfit": "^5.2.0",
+    "lucide-static": "^0.577.0",
+    "qrcode": "^1.5.4"
+  }
+}
