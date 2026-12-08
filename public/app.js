@@ -241,15 +241,24 @@ function nextCountdown(state) {
   return `<span class="muted next-countdown">${label} <strong data-next-time>–</strong> วินาที</span>`;
 }
 
+function pauseNotice(state) {
+  return state.pausedAt ? `<div class="pause-notice" role="status">${icon('pause')} เกมหยุดชั่วคราว</div>` : '';
+}
+
 function hostQuestion(state) {
   const reveal = state.phase === 'reveal';
-  return `<section class="panel question-panel">
+  const advanceButton = state.pausedAt ? '' : button(state.index === state.questionCount - 1 ? 'สรุปผลเกม' : 'คำถามถัดไป', 'next', 'arrow-right', 'button-primary');
+  return `<div class="round-controls" role="group" aria-label="ควบคุมเกม">
+    ${state.pausedAt ? button('เล่นต่อ', 'resume', 'play', 'button-primary small') : button('หยุดชั่วคราว', 'pause', 'pause', 'button-outline small')}
+    ${button('จบรอบ', 'confirm-end', 'square', 'button-outline small')}
+  </div><section class="panel question-panel">
     ${questionHeader(state)}
+    ${pauseNotice(state)}
     <div class="question-title"><h1>${escape(state.question.prompt)}</h1>${reveal ? `<span class="reveal-label">${icon('circle-check')} เฉลย</span>` : ticking()}</div>
     <div class="answer-grid">${state.question.options.map((option, index) => `<div class="answer-option ${reveal ? index === state.question.correct ? 'is-correct' : 'is-dim' : ''}">
       ${letter(ABCD[index])}<strong>${escape(option)}</strong>${reveal && index === state.question.correct ? icon('circle-check') : ''}</div>`).join('')}</div>
     <div class="question-footer"><span>${icon('users')} ตอบแล้ว <strong data-answer-count>${state.answerCount}</strong> / ${state.playerCount} คน</span>
-      ${reveal ? `<div class="reveal-actions">${nextCountdown(state)}${button(state.index === state.questionCount - 1 ? 'สรุปผลเกม' : 'คำถามถัดไป', 'next', 'arrow-right', 'button-primary')}</div>` : '<span class="muted">เลือกคำตอบบนมือถือ</span>'}</div>
+      ${reveal ? `<div class="reveal-actions">${nextCountdown(state)}${advanceButton}</div>` : '<span class="muted">เลือกคำตอบบนมือถือ</span>'}</div>
   </section>`;
 }
 
@@ -261,10 +270,11 @@ function playerQuestion(state) {
   else if (answered) status = 'ส่งคำตอบแล้ว รอเฉลยจากจอหลัก';
   return `<section class="player-card player-question">
     ${questionHeader(state)}
+    ${pauseNotice(state)}
     <h1>${reveal ? 'จบข้อนี้แล้ว' : answered ? 'ส่งคำตอบแล้ว' : 'เลือกคำตอบ'}</h1>
     <p class="${reveal && state.me.points ? 'points-message' : 'muted'}" aria-live="polite">${status}</p>
     ${reveal ? nextCountdown(state) : ticking()}
-    <div class="phone-choices">${ABCD.map((value, index) => `<button class="letter letter-${value.toLowerCase()} phone-choice ${state.me.choice === index ? 'selected' : ''}" data-choice="${index}" aria-pressed="${state.me.choice === index}" ${reveal || answered ? 'disabled' : ''}>${value}${state.me.choice === index ? icon('check') : ''}</button>`).join('')}</div>
+    <div class="phone-choices">${ABCD.map((value, index) => `<button class="letter letter-${value.toLowerCase()} phone-choice ${state.me.choice === index ? 'selected' : ''}" data-choice="${index}" aria-pressed="${state.me.choice === index}" ${reveal || answered || state.pausedAt ? 'disabled' : ''}>${value}${state.me.choice === index ? icon('check') : ''}</button>`).join('')}</div>
     <div class="private-note">${icon('lock-keyhole')} คำตอบของคุณเป็นส่วนตัว</div>
   </section>`;
 }
@@ -272,8 +282,11 @@ function playerQuestion(state) {
 function results(state, host) {
   const winners = state.standings.filter(player => player.place === 1);
   const mine = state.standings.find(player => player.id === state.me?.id);
+  const playedCount = state.index + 1;
+  const endedEarly = playedCount < state.questionCount;
   return `<section class="panel results-panel">
     <div class="results-hero"><span class="trophy-tile">${icon('trophy')}</span><h1>จบเกมแล้ว!</h1>
+      ${endedEarly ? `<p>โฮสต์จบรอบหลังเปิดคำถาม ${playedCount} จาก ${state.questionCount} ข้อ</p>` : ''}
       <p>${winners.length > 1 ? 'ผู้ชนะร่วม' : 'ผู้ชนะ'} <strong>${winners.map(player => escape(player.name)).join(', ')}</strong></p>
       <span class="winner-score">${number.format(winners[0].score)} คะแนน</span>
     </div>
@@ -281,7 +294,7 @@ function results(state, host) {
     <div class="standings"><h2>อันดับคะแนน</h2>
       <ol>${state.standings.map(player => `<li class="${player.id === state.me?.id ? 'mine' : ''}">
         <span class="rank ${player.place === 1 ? 'first' : ''}">${player.place}</span><strong>${escape(player.name)}</strong>
-        <span class="correct-count">ถูก ${player.correct}/${state.questionCount}</span><b>${number.format(player.score)}</b></li>`).join('')}</ol>
+        <span class="correct-count">ถูก ${player.correct}/${playedCount}</span><b>${number.format(player.score)}</b></li>`).join('')}</ol>
     </div>
     <div class="results-actions">${host ? button('เล่นอีกครั้ง', 'replay', 'rotate-ccw', 'button-primary') : ''}<a class="button button-outline" href="/">${icon('house')} หน้าหลัก</a></div>
   </section>`;
@@ -334,7 +347,7 @@ function loadQr() {
 function updateTimer() {
   if (!current) return;
   const elapsed = performance.now() - current.receivedAt;
-  const serverNow = current.serverTime + elapsed;
+  const serverNow = current.pausedAt ?? (current.serverTime + elapsed);
   if (current.phase === 'reveal') {
     const readout = document.querySelector('[data-next-time]');
     if (readout) readout.textContent = Math.max(0, Math.ceil((current.revealDeadline - serverNow) / 1000));
@@ -468,7 +481,7 @@ document.addEventListener('click', event => {
   const target = event.target.closest('button[data-action], button[data-choice]');
   if (!target) return;
   if (target.dataset.choice !== undefined) {
-    if (current?.phase === 'question') void mutate('answer', { choice: Number(target.dataset.choice), index: current.index });
+    if (current?.phase === 'question' && !current.pausedAt) void mutate('answer', { choice: Number(target.dataset.choice), index: current.index });
     return;
   }
   const action = target.dataset.action;
@@ -478,7 +491,10 @@ document.addEventListener('click', event => {
   if (action === 'close') dialog.close();
   if (action === 'copy') void copyLink();
   if (action === 'open-join') window.open(joinLink(), '_blank', 'noopener');
-  if (['start', 'next', 'replay'].includes(action)) void mutate('action', { action, index: current?.index });
+  if (action === 'confirm-end') modal('จบรอบนี้หรือไม่?', 'เกมจะแสดงอันดับจากคะแนนที่ผู้เล่นเก็บได้ถึงตอนนี้',
+    `<div class="confirm-actions">${button('ยกเลิก', 'close', null, 'button-outline')}${button('จบรอบและดูคะแนน', 'end', 'square', 'button-primary')}</div>`);
+  if (action === 'end') dialog.close();
+  if (['start', 'next', 'replay', 'pause', 'resume', 'end'].includes(action)) void mutate('action', { action, index: current?.index });
 });
 
 dialog.addEventListener('click', event => {

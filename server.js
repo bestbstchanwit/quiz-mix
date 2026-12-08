@@ -78,17 +78,24 @@ function beginQuestion(room, now) {
   room.questionHistory = [...room.questionHistory.filter(previous => previous !== key), key].slice(-questionBankSize);
 }
 
-function advanceQuestion(room, now) {
+function finishRound(room) {
+  room.phase = 'finished';
+  delete room.pausedAt;
   delete room.revealDeadline;
+}
+
+function advanceQuestion(room, now) {
   if (room.index === questionCount - 1) {
-    room.phase = 'finished';
+    finishRound(room);
   } else {
+    delete room.revealDeadline;
     room.index++;
     beginQuestion(room, now);
   }
 }
 
 function updatePhase(room, now) {
+  if (room.pausedAt) return false;
   if (room.phase === 'reveal') {
     if (!room.revealDeadline) {
       room.revealDeadline = now + revealDuration;
@@ -131,6 +138,7 @@ function summarize(room, host, player, now) {
   const personal = player?.answers[index];
   return {
     code: room.code, phase, seconds, index, deadline, categoryIds, serverTime: now, questionCount,
+    pausedAt: room.pausedAt,
     revealDeadline: reveal ? room.revealDeadline : undefined,
     players: phase === 'lobby' ? room.players.map(({ id, name }) => ({ id, name })) : undefined,
     playerCount: room.players.length,
@@ -211,12 +219,24 @@ async function api(req, res, url) {
 
   if (req.method === 'POST' && endpoint === 'action') {
     if (!host) error(403, 'เฉพาะโฮสต์ที่ควบคุมเกมได้');
+    const playing = room.phase === 'question' || room.phase === 'reveal';
     if (body.action === 'start' && room.phase === 'lobby') {
       if (room.players.length === 0) error(409, 'รอให้มีผู้เล่นเข้าห้องอย่างน้อย 1 คน');
       room.questions = drawQuestions(room.categoryIds, questionCount, room.questionHistory);
       room.index = 0;
       beginQuestion(room, now);
+    } else if (body.action === 'pause' && playing) {
+      room.pausedAt ??= now;
+    } else if (body.action === 'resume' && playing) {
+      if (room.pausedAt) {
+        const activeDeadline = room.phase === 'question' ? 'deadline' : 'revealDeadline';
+        room[activeDeadline] += now - room.pausedAt;
+        delete room.pausedAt;
+      }
+    } else if (body.action === 'end' && (playing || room.phase === 'finished')) {
+      finishRound(room);
     } else if (body.action === 'next' && room.phase === 'reveal' && body.index === room.index) {
+      if (room.pausedAt) error(409, 'กดเล่นต่อก่อนข้ามไปข้อถัดไป');
       advanceQuestion(room, now);
     } else if (body.action === 'next' && (body.index === room.index - 1 || (room.phase === 'finished' && body.index === room.index))) {
       return json(res, summarize(room, host, player, now));
@@ -239,6 +259,7 @@ async function api(req, res, url) {
     if (!Number.isInteger(choice) || choice < 0 || choice > 3) error(400, 'กรุณาเลือก A, B, C หรือ D');
     if (room.index !== index) error(409, 'คำถามเปลี่ยนแล้ว');
     if (player.answers[index]) return json(res, summarize(room, host, player, now));
+    if (room.pausedAt) error(409, 'โฮสต์หยุดเกมชั่วคราว รอกดเล่นต่อ');
     if (room.phase !== 'question') error(409, 'หมดเวลาตอบข้อนี้แล้ว');
     const correct = room.questions[index].correct === choice;
     const bonus = Math.round(500 * (room.deadline - now) / (room.seconds * 1000));
