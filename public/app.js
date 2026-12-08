@@ -4,6 +4,8 @@ const toast = document.querySelector('#toast');
 const ABCD = ['A', 'B', 'C', 'D'];
 const number = new Intl.NumberFormat('th-TH');
 const sessions = sessionStorage;
+const requestTimeout = 5000;
+const pollInterval = 600;
 let config;
 let connection;
 let polling;
@@ -23,15 +25,23 @@ const letter = (value, extra = '') => `<span class="letter letter-${value.toLowe
 const button = (label, action, symbol, extra = '') => `<button class="button ${extra}" data-action="${action}">${symbol ? icon(symbol) : ''}${label}</button>`;
 
 async function request(path, { body, token } = {}) {
-  const options = { headers: { Accept: 'application/json' } };
+  const options = { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(requestTimeout) };
   if (token) options.headers.Authorization = 'Bearer ' + token;
   if (body) {
     options.method = 'POST';
     options.headers['Content-Type'] = 'application/json';
     options.body = JSON.stringify(body);
   }
-  const response = await fetch(path, options);
-  const data = await response.json().catch(() => ({}));
+  let response;
+  let data;
+  try {
+    response = await fetch(path, options);
+    data = await response.json();
+  } catch {
+    if (options.signal.aborted) throw new Error('การเชื่อมต่อใช้เวลานานเกินไป');
+    if (!response || response.ok) throw new Error('เชื่อมต่อระบบไม่ได้ ลองอีกครั้ง');
+    data = {};
+  }
   if (!response.ok) throw Object.assign(new Error(data.error || 'เชื่อมต่อระบบไม่ได้ ลองอีกครั้ง'), { status: response.status });
   return data;
 }
@@ -238,7 +248,7 @@ function hostQuestion(state) {
     <div class="question-title"><h1>${escape(state.question.prompt)}</h1>${reveal ? `<span class="reveal-label">${icon('circle-check')} เฉลย</span>` : ticking()}</div>
     <div class="answer-grid">${state.question.options.map((option, index) => `<div class="answer-option ${reveal ? index === state.question.correct ? 'is-correct' : 'is-dim' : ''}">
       ${letter(ABCD[index])}<strong>${escape(option)}</strong>${reveal && index === state.question.correct ? icon('circle-check') : ''}</div>`).join('')}</div>
-    <div class="question-footer"><span>${icon('users')} ตอบแล้ว <strong>${state.answerCount} / ${state.playerCount}</strong> คน</span>
+    <div class="question-footer"><span>${icon('users')} ตอบแล้ว <strong data-answer-count>${state.answerCount}</strong> / ${state.playerCount} คน</span>
       ${reveal ? `<div class="reveal-actions">${nextCountdown(state)}${button(state.index === state.questionCount - 1 ? 'สรุปผลเกม' : 'คำถามถัดไป', 'next', 'arrow-right', 'button-primary')}</div>` : '<span class="muted">เลือกคำตอบบนมือถือ</span>'}</div>
   </section>`;
 }
@@ -346,11 +356,14 @@ function updateTimer() {
 
 function applyState(state) {
   current = { ...state, receivedAt: performance.now() };
-  const { serverTime, ...view } = state;
+  const { serverTime, answerCount, ...view } = state;
   const key = JSON.stringify(view);
   if (key !== renderKey) {
     renderKey = key;
     renderRoom(state);
+  } else {
+    const count = document.querySelector('[data-answer-count]');
+    if (count && count.textContent !== String(answerCount)) count.textContent = answerCount;
   }
   updateTimer();
 }
@@ -363,36 +376,43 @@ function roomError(message) {
   </section>`);
 }
 
+function scheduleRoomPoll(delay = pollInterval) {
+  if (!connection || connection.busy || connection.polling) return;
+  clearTimeout(polling);
+  polling = setTimeout(pollRoom, delay);
+}
+
 async function pollRoom() {
   const room = connection;
-  if (!room) return;
-  if (!room.busy) {
-    const revision = room.revision;
-    try {
-      const state = await request('/api/rooms/' + room.code, { token: room.token });
-      if (connection !== room || revision !== room.revision) return;
-      if (room.offline) {
-        room.offline = false;
-        notify('เชื่อมต่อกลับมาแล้ว');
-      }
-      applyState(state);
-    } catch (error) {
-      if (connection !== room || revision !== room.revision) return;
-      if ([401, 404].includes(error.status)) {
-        sessions.removeItem(room.role + ':' + room.code);
-        connection = null;
-        clearInterval(timer);
-        if (room.role === 'player' && error.status === 401) renderJoin(room.code);
-        else roomError(error.message);
-        return;
-      }
-      if (!room.offline) {
-        room.offline = true;
-        notify('การเชื่อมต่อขัดข้อง กำลังเชื่อมต่อใหม่');
-      }
+  if (!room || room.busy || room.polling) return;
+  const revision = room.revision;
+  room.polling = true;
+  try {
+    const state = await request('/api/rooms/' + room.code, { token: room.token });
+    if (connection !== room || revision !== room.revision) return;
+    if (room.offline) {
+      room.offline = false;
+      notify('เชื่อมต่อกลับมาแล้ว');
     }
+    applyState(state);
+  } catch (error) {
+    if (connection !== room || revision !== room.revision) return;
+    if ([401, 404].includes(error.status)) {
+      sessions.removeItem(room.role + ':' + room.code);
+      connection = null;
+      clearInterval(timer);
+      if (room.role === 'player' && error.status === 401) renderJoin(room.code);
+      else roomError(error.message);
+      return;
+    }
+    if (!room.offline) {
+      room.offline = true;
+      notify('การเชื่อมต่อขัดข้อง กำลังเชื่อมต่อใหม่');
+    }
+  } finally {
+    room.polling = false;
+    if (connection === room) scheduleRoomPoll();
   }
-  if (connection === room) polling = setTimeout(pollRoom, 600);
 }
 
 function connect(role, code, token) {
@@ -424,8 +444,14 @@ async function mutate(endpoint, body) {
     updateTimer();
   } finally {
     room.busy = false;
+    if (connection === room) scheduleRoomPoll(0);
   }
 }
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) scheduleRoomPoll(0);
+});
+window.addEventListener('online', () => scheduleRoomPoll(0));
 
 async function copyLink() {
   const link = joinLink();
