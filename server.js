@@ -4,9 +4,10 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import QRCode from 'qrcode';
-import { categories, drawQuestions } from './questions.js';
+import { categories, drawQuestions, questionKey } from './questions.js';
 
 const questionCount = 20;
+const questionBankSize = categories.reduce((total, category) => total + category.count, 0);
 const defaultSeconds = 20;
 const revealDuration = 5000;
 const allowedSeconds = [10, 15, 20, 30, 45];
@@ -36,7 +37,10 @@ function error(status, message) {
 function readRoom(code) {
   const row = findRoom.get(code);
   if (!row) error(404, 'ไม่พบห้องนี้ ตรวจสอบรหัสแล้วลองอีกครั้ง');
-  return JSON.parse(row.data);
+  const room = JSON.parse(row.data);
+  room.questionHistory ??= room.questions.slice(0, room.index + 1)
+    .map(question => questionKey(question.category, question.prompt));
+  return room;
 }
 
 async function readBody(req) {
@@ -69,6 +73,9 @@ function beginQuestion(room, now) {
   room.phase = 'question';
   room.startedAt = now;
   room.deadline = now + room.seconds * 1000;
+  const question = room.questions[room.index];
+  const key = questionKey(question.category, question.prompt);
+  room.questionHistory = [...room.questionHistory.filter(previous => previous !== key), key].slice(-questionBankSize);
 }
 
 function advanceQuestion(room, now) {
@@ -154,7 +161,7 @@ async function api(req, res, url) {
     do {
       code = Array.from({ length: 6 }, () => letters[randomInt(letters.length)]).join('');
     } while (findRoom.get(code));
-    const room = { code, hostToken: token(), categoryIds, seconds, phase: 'lobby', index: -1, players: [], questions: [] };
+    const room = { code, hostToken: token(), categoryIds, seconds, phase: 'lobby', index: -1, players: [], questions: [], questionHistory: [] };
     save(room);
     return json(res, { code, hostToken: room.hostToken }, 201);
   }
@@ -206,7 +213,7 @@ async function api(req, res, url) {
     if (!host) error(403, 'เฉพาะโฮสต์ที่ควบคุมเกมได้');
     if (body.action === 'start' && room.phase === 'lobby') {
       if (room.players.length === 0) error(409, 'รอให้มีผู้เล่นเข้าห้องอย่างน้อย 1 คน');
-      room.questions = drawQuestions(room.categoryIds, questionCount);
+      room.questions = drawQuestions(room.categoryIds, questionCount, room.questionHistory);
       room.index = 0;
       beginQuestion(room, now);
     } else if (body.action === 'next' && room.phase === 'reveal' && body.index === room.index) {
