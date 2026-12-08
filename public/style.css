@@ -239,6 +239,9 @@ input#room-code::placeholder { text-transform: none; font-weight: 400; letter-sp
 .reveal-label .icon { width: 17px; height: 17px; }
 .question-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-top: 17px; font-size: 14px; }
 .question-footer > span .icon { color: var(--purple); width: 17px; height: 17px; margin-right: 4px; }
+.reveal-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.next-countdown { font-size: 13px; white-space: nowrap; }
+.next-countdown strong { font-variant-numeric: tabular-nums; }
 
 .player-header { padding-inline: max(18px, calc((100vw - 480px) / 2)); }
 .player-content { width: min(480px, calc(100% - 32px)); margin: 0 auto; padding: clamp(18px, 6vw, 44px) 0; }

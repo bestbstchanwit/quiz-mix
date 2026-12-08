@@ -226,6 +226,11 @@ function ticking() {
   return `<div class="timer-group"><span class="timer-number">${icon('timer')} <strong data-time>–</strong> วินาที</span><div class="time-track"><span data-time-bar></span></div></div>`;
 }
 
+function nextCountdown(state) {
+  const label = state.index === state.questionCount - 1 ? 'แสดงผลเกมใน' : 'ข้อถัดไปใน';
+  return `<span class="muted next-countdown">${label} <strong data-next-time>–</strong> วินาที</span>`;
+}
+
 function hostQuestion(state) {
   const reveal = state.phase === 'reveal';
   return `<section class="panel question-panel">
@@ -234,7 +239,7 @@ function hostQuestion(state) {
     <div class="answer-grid">${state.question.options.map((option, index) => `<div class="answer-option ${reveal ? index === state.question.correct ? 'is-correct' : 'is-dim' : ''}">
       ${letter(ABCD[index])}<strong>${escape(option)}</strong>${reveal && index === state.question.correct ? icon('circle-check') : ''}</div>`).join('')}</div>
     <div class="question-footer"><span>${icon('users')} ตอบแล้ว <strong>${state.answerCount} / ${state.playerCount}</strong> คน</span>
-      ${reveal ? button(state.index === state.questionCount - 1 ? 'สรุปผลเกม' : 'คำถามถัดไป', 'next', 'arrow-right', 'button-primary') : '<span class="muted">เลือกคำตอบบนมือถือ</span>'}</div>
+      ${reveal ? `<div class="reveal-actions">${nextCountdown(state)}${button(state.index === state.questionCount - 1 ? 'สรุปผลเกม' : 'คำถามถัดไป', 'next', 'arrow-right', 'button-primary')}</div>` : '<span class="muted">เลือกคำตอบบนมือถือ</span>'}</div>
   </section>`;
 }
 
@@ -248,7 +253,7 @@ function playerQuestion(state) {
     ${questionHeader(state)}
     <h1>${reveal ? 'จบข้อนี้แล้ว' : answered ? 'ส่งคำตอบแล้ว' : 'เลือกคำตอบ'}</h1>
     <p class="${reveal && state.me.points ? 'points-message' : 'muted'}" aria-live="polite">${status}</p>
-    ${reveal ? '' : ticking()}
+    ${reveal ? nextCountdown(state) : ticking()}
     <div class="phone-choices">${ABCD.map((value, index) => `<button class="letter letter-${value.toLowerCase()} phone-choice ${state.me.choice === index ? 'selected' : ''}" data-choice="${index}" aria-pressed="${state.me.choice === index}" ${reveal || answered ? 'disabled' : ''}>${value}${state.me.choice === index ? icon('check') : ''}</button>`).join('')}</div>
     <div class="private-note">${icon('lock-keyhole')} คำตอบของคุณเป็นส่วนตัว</div>
   </section>`;
@@ -317,9 +322,16 @@ function loadQr() {
 }
 
 function updateTimer() {
-  if (current?.phase !== 'question') return;
+  if (!current) return;
   const elapsed = performance.now() - current.receivedAt;
-  const remaining = Math.min(current.seconds * 1000, Math.max(0, current.deadline - current.serverTime - elapsed));
+  const serverNow = current.serverTime + elapsed;
+  if (current.phase === 'reveal') {
+    const readout = document.querySelector('[data-next-time]');
+    if (readout) readout.textContent = Math.max(0, Math.ceil((current.revealDeadline - serverNow) / 1000));
+    return;
+  }
+  if (current.phase !== 'question') return;
+  const remaining = Math.min(current.seconds * 1000, Math.max(0, current.deadline - serverNow));
   const readout = document.querySelector('[data-time]');
   const bar = document.querySelector('[data-time-bar]');
   if (readout) readout.textContent = Math.ceil(remaining / 1000);

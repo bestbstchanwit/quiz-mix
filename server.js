@@ -8,6 +8,7 @@ import { categories, drawQuestions } from './questions.js';
 
 const questionCount = 20;
 const defaultSeconds = 20;
+const revealDuration = 5000;
 const allowedSeconds = [10, 15, 20, 30, 45];
 const volumePath = process.env.RAILWAY_VOLUME_MOUNT_PATH;
 const databasePath = process.env.QUIZ_DATABASE || (volumePath ? join(volumePath, 'rooms.sqlite') : 'rooms.sqlite');
@@ -70,13 +71,33 @@ function beginQuestion(room, now) {
   room.deadline = now + room.seconds * 1000;
 }
 
-function settle(room, now) {
-  if (room.phase !== 'question') return;
-  const answers = room.players.filter(player => player.answers[room.index]);
-  if (now >= room.deadline || answers.length === room.players.length) {
-    room.phase = 'reveal';
-    save(room);
+function advanceQuestion(room, now) {
+  delete room.revealDeadline;
+  if (room.index === questionCount - 1) {
+    room.phase = 'finished';
+  } else {
+    room.index++;
+    beginQuestion(room, now);
   }
+}
+
+function updatePhase(room, now) {
+  if (room.phase === 'reveal') {
+    if (!room.revealDeadline) {
+      room.revealDeadline = now + revealDuration;
+      return true;
+    }
+    if (now >= room.revealDeadline) {
+      advanceQuestion(room, now);
+      return true;
+    }
+  }
+  if (room.phase === 'question' && (now >= room.deadline || room.players.every(player => player.answers[room.index]))) {
+    room.phase = 'reveal';
+    room.revealDeadline = now + revealDuration;
+    return true;
+  }
+  return false;
 }
 
 function ranking(room) {
@@ -103,6 +124,7 @@ function summarize(room, host, player, now) {
   const personal = player?.answers[index];
   return {
     code: room.code, phase, seconds, index, deadline, categoryIds, serverTime: now, questionCount,
+    revealDeadline: reveal ? room.revealDeadline : undefined,
     players: phase === 'lobby' ? room.players.map(({ id, name }) => ({ id, name })) : undefined,
     playerCount: room.players.length,
     answerCount: phase === 'question' || reveal ? room.players.filter(item => item.answers[index]).length : undefined,
@@ -144,7 +166,7 @@ async function api(req, res, url) {
   const body = req.method === 'POST' ? await readBody(req) : null;
   const room = readRoom(code);
   const now = Date.now();
-  settle(room, now);
+  if (updatePhase(room, now)) save(room);
   const host = isHost(room, credential);
   const player = room.players.find(item => item.token === credential);
 
@@ -188,12 +210,9 @@ async function api(req, res, url) {
       room.index = 0;
       beginQuestion(room, now);
     } else if (body.action === 'next' && room.phase === 'reveal' && body.index === room.index) {
-      if (room.index === questionCount - 1) {
-        room.phase = 'finished';
-      } else {
-        room.index++;
-        beginQuestion(room, now);
-      }
+      advanceQuestion(room, now);
+    } else if (body.action === 'next' && (body.index === room.index - 1 || (room.phase === 'finished' && body.index === room.index))) {
+      return json(res, summarize(room, host, player, now));
     } else if (body.action === 'replay' && room.phase === 'finished') {
       room.phase = 'lobby';
       room.index = -1;
@@ -217,7 +236,7 @@ async function api(req, res, url) {
     const correct = room.questions[index].correct === choice;
     const bonus = Math.round(500 * (room.deadline - now) / (room.seconds * 1000));
     player.answers[index] = { choice, points: correct ? 500 + bonus : 0 };
-    settle(room, now);
+    updatePhase(room, now);
     save(room);
     return json(res, summarize(room, host, player, now));
   }
